@@ -5,6 +5,8 @@ import club.ttg.moduleregistry.manifest.ModuleManifest;
 import club.ttg.moduleregistry.manifest.UrlPolicy;
 import club.ttg.moduleregistry.submission.api.SubmissionRequest;
 import club.ttg.moduleregistry.submission.api.SubmissionResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -27,6 +29,8 @@ import java.util.UUID;
  */
 @Service
 public class SubmissionService {
+
+    private static final Logger log = LoggerFactory.getLogger(SubmissionService.class);
 
     private final ModuleSubmissionRepository repository;
     private final ManifestFetcher manifestFetcher;
@@ -102,6 +106,51 @@ public class SubmissionService {
             submission.refreshManifest(manifest, clock.instant());
             return SubmissionResponse.from(submission);
         });
+    }
+
+    /**
+     * Перечитывает {@code module.json} всех модулей каталога — так новая версия
+     * появляется в каталоге сама, без кнопки автора. Модуль, чей манифест не
+     * скачался или не прошёл проверку, остаётся с прежним снимком: сбой одного
+     * репозитория не должен задерживать остальные.
+     *
+     * @return сколько модулей обновилось
+     */
+    public int refreshApprovedManifests() {
+        List<ModuleSubmission> approved = readOnly.execute(status -> repository.findApproved());
+        int refreshed = 0;
+
+        for (ModuleSubmission stored : approved) {
+            try {
+                if (refreshApproved(stored)) {
+                    refreshed++;
+                }
+            } catch (RuntimeException e) {
+                log.warn("Манифест модуля «{}» не обновлён: {}", stored.getModuleId(), e.getMessage());
+            }
+        }
+        return refreshed;
+    }
+
+    private boolean refreshApproved(ModuleSubmission stored) {
+        ModuleManifest manifest = fetchFromRepository(
+                URI.create(stored.getRepositoryUrl()), URI.create(stored.getManifestUrl()));
+
+        // Манифест не менялся — снимок не трогаем, иначе у модуля каждый раз
+        // сдвигалась бы дата обновления.
+        if (manifest.json().equals(stored.getManifestJson())) {
+            return false;
+        }
+
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            ModuleSubmission submission = require(stored.getId());
+            // Пока качали манифест, модуль могли снять из каталога.
+            if (submission.getStatus() != SubmissionStatus.APPROVED) {
+                return false;
+            }
+            submission.refreshManifest(manifest, clock.instant());
+            return true;
+        }));
     }
 
     public void withdraw(UUID id, UUID userId) {

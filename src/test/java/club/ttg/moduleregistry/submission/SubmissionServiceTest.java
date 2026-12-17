@@ -119,6 +119,46 @@ class SubmissionServiceTest {
     }
 
     @Test
+    void catalogPicksUpNewModuleVersionByItself() {
+        ModuleSubmission approved = approved(REPOSITORY, MANIFEST);
+        given(repository.findApproved()).willReturn(List.of(approved));
+        given(repository.findById(approved.getId())).willReturn(Optional.of(approved));
+        given(manifestFetcher.fetch(any())).willReturn(new ModuleManifest("m", "Модуль", "1.1.0", "Описание",
+                null, null, REPOSITORY + "/releases/download/v1.1/m.zip", List.of(), "{\"version\":\"1.1.0\"}"));
+
+        assertThat(service.refreshApprovedManifests()).isEqualTo(1);
+        assertThat(approved.getModuleVersion()).isEqualTo("1.1.0");
+        assertThat(approved.getStatus()).isEqualTo(SubmissionStatus.APPROVED);
+    }
+
+    @Test
+    void unchangedManifestLeavesModuleUntouched() {
+        ModuleSubmission approved = approved(REPOSITORY, MANIFEST);
+        given(repository.findApproved()).willReturn(List.of(approved));
+        given(manifestFetcher.fetch(any())).willReturn(manifest(REPOSITORY + "/releases/download/v1/m.zip"));
+
+        assertThat(service.refreshApprovedManifests()).isZero();
+        verify(repository, never()).findById(any());
+    }
+
+    @Test
+    void brokenManifestDoesNotStopOtherModules() {
+        ModuleSubmission broken = approved(REPOSITORY, MANIFEST);
+        ModuleSubmission healthy = approved("https://github.com/a/c",
+                "https://raw.githubusercontent.com/a/c/main/module.json");
+        given(repository.findApproved()).willReturn(List.of(broken, healthy));
+        given(repository.findById(healthy.getId())).willReturn(Optional.of(healthy));
+        given(manifestFetcher.fetch(URI.create(MANIFEST))).willThrow(new IllegalStateException("недоступен"));
+        given(manifestFetcher.fetch(URI.create(healthy.getManifestUrl()))).willReturn(new ModuleManifest(
+                "m", "Модуль", "2.0.0", "Описание", null, null,
+                "https://github.com/a/c/releases/download/v2/m.zip", List.of(), "{\"version\":\"2.0.0\"}"));
+
+        assertThat(service.refreshApprovedManifests()).isEqualTo(1);
+        assertThat(broken.getModuleVersion()).isEqualTo("1.0.0");
+        assertThat(healthy.getModuleVersion()).isEqualTo("2.0.0");
+    }
+
+    @Test
     void approvingReplacementSupersedesPreviousApproval() {
         ModuleSubmission previous = approved(REPOSITORY, MANIFEST);
         ModuleSubmission replacement = pending("https://github.com/a/new",

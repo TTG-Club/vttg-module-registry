@@ -35,6 +35,13 @@ manifest:
   timeout: ${MANIFEST_TIMEOUT:10s}
   max-redirects: 3
 
+# Каталог сам перечитывает module.json одобренных модулей, чтобы показывать
+# их текущую версию.
+manifest-refresh:
+  enabled: ${MANIFEST_REFRESH_ENABLED:true}
+  interval: ${MANIFEST_REFRESH_INTERVAL:15m}
+  initial-delay: 1m
+
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:https://new.ttg.club,https://ttg.club,https://dev.ttg.club}
 
